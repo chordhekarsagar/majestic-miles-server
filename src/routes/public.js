@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabaseAdmin } from '../supabase.js';
 import { listFolderMedia, driveImageUrl, streamDriveImage } from '../drive.js';
+import { sendAlert } from '../mailer.js';
 
 const router = Router();
 
@@ -147,6 +148,15 @@ router.post('/bookings', async (req, res) => {
     .select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.status(201).json(data);
+
+  // After responding: the visitor shouldn't wait for email.
+  const { data: trip } = await supabaseAdmin.from('trips').select('title').eq('id', trip_id).single();
+  sendAlert({
+    subject: `New trip enquiry: ${trip?.title || 'Unknown trip'} - ${full_name}`,
+    replyTo: email,
+    fields: { Trip: trip?.title, 'Travel date': data.travel_date, Travellers: data.travellers,
+      Name: full_name, Phone: phone, Email: email, Message: message }
+  });
 });
 
 /* POST /api/contact — contact form */
@@ -159,6 +169,12 @@ router.post('/contact', async (req, res) => {
     .insert({ full_name, email, phone, message });
   if (error) return res.status(500).json({ error: error.message });
   res.status(201).json({ ok: true });
+
+  sendAlert({
+    subject: `New contact message from ${full_name}`,
+    replyTo: email,
+    fields: { Name: full_name, Phone: phone, Email: email, Message: message }
+  });
 });
 
 export default router;
