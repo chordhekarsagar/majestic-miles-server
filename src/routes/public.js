@@ -126,12 +126,24 @@ router.get('/image/:fileId', async (req, res) => {
 
 /* POST /api/bookings — booking enquiry from trip page */
 router.post('/bookings', async (req, res) => {
-  const { trip_id, full_name, email, phone, travellers, travel_date, message } = req.body || {};
+  const { trip_id, departure_id, full_name, email, phone, travellers, travel_date, message } = req.body || {};
   if (!trip_id || !full_name || !email || !phone)
     return res.status(400).json({ error: 'trip_id, full_name, email and phone are required' });
 
+  let date = travel_date;
+  if (departure_id) {
+    const { data: dep } = await supabaseAdmin.from('departures')
+      .select('trip_id, start_date, status, seats_total, seats_booked').eq('id', departure_id).single();
+    if (!dep || dep.trip_id !== trip_id || dep.status !== 'open')
+      return res.status(400).json({ error: 'Selected departure is not available' });
+    if (dep.seats_total - dep.seats_booked <= 0)
+      return res.status(409).json({ error: 'Sorry, this departure is sold out' });
+    date = dep.start_date;
+  }
+
   const { data, error } = await supabaseAdmin.from('bookings')
-    .insert({ trip_id, full_name, email, phone, travellers: travellers || 1, travel_date, message })
+    .insert({ trip_id, departure_id: departure_id || null, full_name, email, phone,
+      travellers: travellers || 1, travel_date: date || null, message })
     .select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.status(201).json(data);

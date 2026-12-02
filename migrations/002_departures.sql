@@ -27,3 +27,6 @@ create policy "public read departures" on departures for select using (status = 
 -- select t.id, d::date, (d + (greatest(t.duration_days,1) - 1) * interval '1 day')::date, '20:45', 20
 -- from trips t, generate_series(current_date, current_date + 60, interval '1 day') d
 -- where t.is_active and extract(dow from d) = 6;
+
+-- Link bookings to a departure (nullable: old enquiries have none)
+alter table bookings add column if not exists departure_id uuid references departures(id) on delete set null;

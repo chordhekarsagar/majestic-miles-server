@@ -80,9 +80,28 @@ router.get('/bookings', async (_req, res) => {
 
 router.put('/bookings/:id', async (req, res) => {
   const { status } = req.body || {};
+  const { data: before } = await supabaseAdmin
+    .from('bookings').select('status, travellers, departure_id').eq('id', req.params.id).single();
+  if (!before) return res.status(404).json({ error: 'Booking not found' });
+
   const { data, error } = await supabaseAdmin
     .from('bookings').update({ status }).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
+
+  // Keep seat counts in sync: confirmed bookings hold seats.
+  if (before.departure_id) {
+    const wasConfirmed = before.status === 'confirmed';
+    const isConfirmed = status === 'confirmed';
+    if (wasConfirmed !== isConfirmed) {
+      const delta = (isConfirmed ? 1 : -1) * (before.travellers || 1);
+      const { data: dep } = await supabaseAdmin
+        .from('departures').select('seats_booked').eq('id', before.departure_id).single();
+      if (dep) {
+        await supabaseAdmin.from('departures')
+          .update({ seats_booked: Math.max(dep.seats_booked + delta, 0) }).eq('id', before.departure_id);
+      }
+    }
+  }
   res.json(data);
 });
 
