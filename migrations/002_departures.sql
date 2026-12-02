@@ -20,6 +20,7 @@ create index if not exists departures_trip_idx  on departures (trip_id);
 create index if not exists departures_start_idx on departures (start_date);
 
 alter table departures enable row level security;
+drop policy if exists "public read departures" on departures;
 create policy "public read departures" on departures for select using (status = 'open');
 
 -- Optional: seed upcoming Saturdays for every active trip (edit/remove as needed)
