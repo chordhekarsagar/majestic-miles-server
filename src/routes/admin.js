@@ -34,6 +34,42 @@ router.delete('/trips/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* Departures (dated batches) */
+router.get('/departures', async (req, res) => {
+  let query = supabaseAdmin.from('departures').select('*, trips(title, slug)').order('start_date', { ascending: false });
+  if (req.query.trip_id) query = query.eq('trip_id', req.query.trip_id);
+  const { data, error } = await query;
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
+
+const DEPARTURE_FIELDS = ['trip_id', 'start_date', 'end_date', 'start_time', 'seats_total',
+  'seats_booked', 'price_override', 'status'];
+const pickDeparture = (body = {}) =>
+  Object.fromEntries(DEPARTURE_FIELDS.filter(k => k in body).map(k => [k, body[k] === '' ? null : body[k]]));
+
+router.post('/departures', async (req, res) => {
+  const row = pickDeparture(req.body);
+  if (!row.trip_id || !row.start_date)
+    return res.status(400).json({ error: 'trip_id and start_date are required' });
+  const { data, error } = await supabaseAdmin.from('departures').insert(row).select().single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.status(201).json(data);
+});
+
+router.put('/departures/:id', async (req, res) => {
+  const { data, error } = await supabaseAdmin
+    .from('departures').update(pickDeparture(req.body)).eq('id', req.params.id).select().single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+router.delete('/departures/:id', async (req, res) => {
+  const { error } = await supabaseAdmin.from('departures').delete().eq('id', req.params.id);
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ ok: true });
+});
+
 /* Bookings inbox */
 router.get('/bookings', async (_req, res) => {
   const { data, error } = await supabaseAdmin
