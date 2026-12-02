@@ -42,6 +42,36 @@ router.get('/trips', async (req, res) => {
   res.json(data);
 });
 
+
+/* Adds derived availability fields to a departure row. */
+function withAvailability(d) {
+  const left = Math.max((d.seats_total ?? 0) - (d.seats_booked ?? 0), 0);
+  const availability = left === 0 ? 'sold_out' : left <= 5 ? 'filling_fast' : 'available';
+  return { ...d, seats_left: left, availability };
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* GET /api/departures?collection=<slug>&trip=<slug>&limit=50 — upcoming dated batches */
+router.get('/departures', async (req, res) => {
+  let query = supabaseAdmin
+    .from('departures')
+    .select('*, trips!inner(id, slug, title, location, cover_image, duration_label, duration_days, price, is_active, collection_id, collections(slug, name))')
+    .eq('status', 'open').eq('trips.is_active', true)
+    .gte('start_date', today())
+    .order('start_date').order('start_time');
+
+  if (req.query.trip) query = query.eq('trips.slug', req.query.trip);
+  if (req.query.collection) query = query.eq('trips.collections.slug', req.query.collection);
+  query = query.limit(Math.min(parseInt(req.query.limit, 10) || 100, 500));
+
+  const { data, error } = await query;
+  if (error) return res.status(500).json({ error: error.message });
+  // collection filter on an embedded relation leaves non-matching rows with null collections
+  const rows = req.query.collection ? data.filter(d => d.trips?.collections) : data;
+  res.json(rows.map(withAvailability));
+});
+
 /* GET /api/trips/:slug — trip detail + Google Drive gallery */
 router.get('/trips/:slug', async (req, res) => {
   const { data: trip, error } = await supabaseAdmin
@@ -54,7 +84,12 @@ router.get('/trips/:slug', async (req, res) => {
     try { gallery = await listFolderMedia(trip.drive_folder_id); }
     catch (e) { console.warn('Drive gallery failed:', e.message); }
   }
-  res.json({ ...trip, gallery });
+  const { data: departures } = await supabaseAdmin
+    .from('departures').select('*').eq('trip_id', trip.id)
+    .eq('status', 'open').gte('start_date', today())
+    .order('start_date').order('start_time');
+
+  res.json({ ...trip, gallery, departures: (departures || []).map(withAvailability) });
 });
 
 /* GET /api/blogs and /api/blogs/:slug */
@@ -91,12 +126,24 @@ router.get('/image/:fileId', async (req, res) => {
 
 /* POST /api/bookings — booking enquiry from trip page */
 router.post('/bookings', async (req, res) => {
-  const { trip_id, full_name, email, phone, travellers, travel_date, message } = req.body || {};
+  const { trip_id, departure_id, full_name, email, phone, travellers, travel_date, message } = req.body || {};
   if (!trip_id || !full_name || !email || !phone)
     return res.status(400).json({ error: 'trip_id, full_name, email and phone are required' });
 
+  let date = travel_date;
+  if (departure_id) {
+    const { data: dep } = await supabaseAdmin.from('departures')
+      .select('trip_id, start_date, status, seats_total, seats_booked').eq('id', departure_id).single();
+    if (!dep || dep.trip_id !== trip_id || dep.status !== 'open')
+      return res.status(400).json({ error: 'Selected departure is not available' });
+    if (dep.seats_total - dep.seats_booked <= 0)
+      return res.status(409).json({ error: 'Sorry, this departure is sold out' });
+    date = dep.start_date;
+  }
+
   const { data, error } = await supabaseAdmin.from('bookings')
-    .insert({ trip_id, full_name, email, phone, travellers: travellers || 1, travel_date, message })
+    .insert({ trip_id, departure_id: departure_id || null, full_name, email, phone,
+      travellers: travellers || 1, travel_date: date || null, message })
     .select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.status(201).json(data);
