@@ -21,3 +21,9 @@ services:
         sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS
         value: /etc/secrets/google-service-account.json   # upload the JSON as a Render Secret File with this name
+      - key: RESEND_API_KEY       # from resend.com > API Keys
+        sync: false
+      - key: ALERT_EMAIL_TO       # where enquiry alerts go (comma-separated for several)
+        sync: false
+      - key: ALERT_EMAIL_FROM     # optional; needs a domain verified in Resend
+        sync: false
