@@ -70,6 +70,69 @@ router.delete('/departures/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* Collections (name, text, cover photo, display order) */
+const COLLECTION_FIELDS = ['name', 'tagline', 'description', 'cover_image'];
+const pickCollection = (body = {}) =>
+  Object.fromEntries(COLLECTION_FIELDS.filter(k => k in body)
+    .map(k => [k, typeof body[k] === 'string' ? body[k].trim() || null : body[k]]));
+
+const slugify = (s) => s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+router.get('/collections', async (_req, res) => {
+  const { data, error } = await supabaseAdmin
+    .from('collections').select('*, trips(count)').order('sort_order');
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data.map(({ trips, ...c }) => ({ ...c, trip_count: trips?.[0]?.count ?? 0 })));
+});
+
+router.post('/collections', async (req, res) => {
+  const row = pickCollection(req.body);
+  const slug = slugify(row.name || '');
+  if (!slug) return res.status(400).json({ error: 'A name is required' });
+
+  const { data: last } = await supabaseAdmin
+    .from('collections').select('sort_order').order('sort_order', { ascending: false }).limit(1);
+  const { data, error } = await supabaseAdmin.from('collections')
+    .insert({ ...row, slug, sort_order: (last?.[0]?.sort_order ?? 0) + 1 }).select().single();
+  if (error) {
+    const msg = error.code === '23505' ? 'A collection with this name already exists' : error.message;
+    return res.status(400).json({ error: msg });
+  }
+  res.status(201).json(data);
+});
+
+/* Declared before /collections/:id so "order" isn't treated as an id. */
+router.put('/collections/order', async (req, res) => {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'ids are required' });
+  const results = await Promise.all(ids.map((id, i) =>
+    supabaseAdmin.from('collections').update({ sort_order: i + 1 }).eq('id', id)));
+  const failed = results.find(r => r.error);
+  if (failed) return res.status(400).json({ error: failed.error.message });
+  res.json({ ok: true });
+});
+
+router.put('/collections/:id', async (req, res) => {
+  // The slug is deliberately not editable: it is the page's public URL.
+  const row = pickCollection(req.body);
+  if ('name' in row && !row.name) return res.status(400).json({ error: 'A name is required' });
+  const { data, error } = await supabaseAdmin
+    .from('collections').update(row).eq('id', req.params.id).select().single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+router.delete('/collections/:id', async (req, res) => {
+  // Only empty collections, so trips are never silently left without one.
+  const { count, error: countError } = await supabaseAdmin
+    .from('trips').select('id', { count: 'exact', head: true }).eq('collection_id', req.params.id);
+  if (countError) return res.status(400).json({ error: countError.message });
+  if (count) return res.status(409).json({ error: `Move its ${count} trip(s) to another collection first` });
+  const { error } = await supabaseAdmin.from('collections').delete().eq('id', req.params.id);
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ ok: true });
+});
+
 /* Bookings inbox */
 router.get('/bookings', async (_req, res) => {
   const { data, error } = await supabaseAdmin
